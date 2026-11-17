@@ -1,5 +1,10 @@
 # mcplock · 中文说明
 
+[![tests](https://img.shields.io/badge/tests-204-brightgreen)](https://github.com/xuange-hu/mcplock/actions)
+[![python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
+[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![deps](https://img.shields.io/badge/runtime%20dependencies-0-brightgreen)](https://github.com/xuange-hu/mcplock/blob/main/pyproject.toml)
+
 [English README](README.md) · MCP 服务器的**能力锁文件**与漂移检测。
 
 **一句话**：你批准的是今天这个工具集，明天模型读到的是另一份描述。

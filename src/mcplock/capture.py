@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from typing import Any
 
 from .client import McpError, Transport
@@ -80,10 +79,8 @@ def _safe(fn, label: str) -> list[dict[str, Any]]:
         return fn()
     except McpError as exc:
         msg = str(exc)
-        if "-32601" in msg or "not found" in msg.lower():
+        if msg.removeprefix(f"{label}: ").startswith("[-32601] "):
             return []
-        print(f"warning: {label}: {msg}", file=sys.stderr)
-        return []
-    except Exception as exc:  # noqa: BLE001 - one bad capability must not kill a snapshot
-        print(f"warning: {label}: {exc}", file=sys.stderr)
-        return []
+        raise McpError(f"{label}: could not capture capability list") from exc
+    except Exception as exc:
+        raise McpError(f"{label}: could not capture capability list") from exc

@@ -37,6 +37,24 @@ def test_no_subcommand_is_an_error():
 
 # -- snap ---------------------------------------------------------------------
 
+def test_failed_inventory_preserves_previous_lock(tmp_path, monkeypatch):
+    class Transport:
+        def initialize(self):
+            return {'capabilities': {'tools': {}}}
+
+        def list_tools(self):
+            raise cli.McpError('[-32000] inventory not found')
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(cli, 'build_transport', lambda **kwargs: Transport())
+    lock = tmp_path / 'lock.json'
+    lock.write_bytes(b'prior baseline')
+    assert run(['snap', '--out', str(lock), '--', 'mock']) == 2
+    assert lock.read_bytes() == b'prior baseline'
+
+
 def test_snap_writes_lockfile(tmp_path, python_exe, echo_server, capsys):
     out = tmp_path / "mcplock.json"
     code = run(["snap", "--out", str(out), "--quiet", "--", python_exe, str(echo_server)])

@@ -19,7 +19,7 @@ from typing import Any, Sequence
 from . import __version__
 from .capture import capture
 from .client import DEFAULT_TIMEOUT, McpError, build_transport
-from .diff import BREAKING, NEW, RISKY, SAFE, SEVERITIES, diff_snapshots
+from .diff import BREAKING, NEW, RISKY, SAFE, SEVERITIES, DiffResult, diff_snapshots
 from .report import Renderer
 from .risk import SEVERITY_ORDER as RISK_SEVERITIES
 from .risk import scan as risk_scan
@@ -121,7 +121,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--only",
         choices=SEVERITIES,
         default=None,
-        help="show only changes of this exact severity",
+        help=(
+            "show only changes of this exact severity (display/SARIF/JSON only; "
+            "--fail-on always evaluates the unfiltered diff)"
+        ),
     )
     sp.add_argument(
         "--sarif", metavar="PATH", help="also write SARIF 2.1.0 to PATH"
@@ -319,19 +322,28 @@ def _cmd_diff(args: argparse.Namespace, r: Renderer) -> int:
     base = _load(args.baseline)
     cur = _load(args.current)
     res = diff_snapshots(base, cur)
+    # A display filter must never remove the evidence a CI gate decides on.
+    # Keep the unfiltered changes for --fail-on before touching res.changes.
+    full = DiffResult(changes=list(res.changes))
     if args.only:
         res.changes = [c for c in res.changes if c.severity == args.only]
 
     if args.sarif:
         _write_sarif(args.sarif, diff=res, lockfile=args.current)
     if args.json:
-        _emit_json(res.to_dict())
+        payload = res.to_dict()
+        if args.only:
+            # Expose what the gate saw, otherwise a filtered report with exit 1
+            # looks like a contradiction to anyone reading the JSON.
+            payload["unfiltered_counts"] = full.counts
+            payload["unfiltered_max_severity"] = full.max_severity
+        _emit_json(payload)
     elif not args.quiet:
         print(r.diff_report(res))
         if args.only:
-            print(f"(filtered to {args.only})")
+            print(f"(filtered to {args.only}; --fail-on still checks all severities)")
 
-    if args.fail_on and args.fail_on != "none" and res.at_least(args.fail_on):
+    if args.fail_on and args.fail_on != "none" and full.at_least(args.fail_on):
         return EXIT_DRIFT
     return EXIT_OK
 

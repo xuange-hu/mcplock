@@ -310,3 +310,106 @@ def test_filtered_and_max_severity():
     breaking_only = res.filtered(BREAKING)
     assert all(c.severity == BREAKING for c in breaking_only)
     assert len(breaking_only) == 1
+
+
+# -- nested schemas ----------------------------------------------------------
+# The digest hashes nested schemas; the diff must report them, otherwise
+# verify() sees a fingerprint change with zero findings and passes CI.
+
+def _with_cfg(props, required=None):
+    cfg = {"type": "object", "properties": props}
+    if required:
+        cfg["required"] = required
+    return snapshot(tools=[tool("t", props={"cfg": cfg})])
+
+
+def test_nested_required_added_is_breaking_with_full_path():
+    a = _with_cfg({"host": {"type": "string"}})
+    b = _with_cfg({"host": {"type": "string"}}, ["host"])
+    assert a.fingerprint != b.fingerprint  # guard: digest already sees this
+    res = diff(a, b)
+    change = next(c for c in res.changes if c.kind == "arg_became_required")
+    assert change.severity == BREAKING
+    assert change.subject == "tools/t/cfg/host"
+    assert res.at_least(BREAKING)
+
+
+def test_nested_required_removed_is_safe():
+    a = _with_cfg({"host": {"type": "string"}}, ["host"])
+    b = _with_cfg({"host": {"type": "string"}})
+    change = next(c for c in diff(a, b).changes if c.kind == "arg_became_optional")
+    assert change.severity == SAFE
+
+
+def test_nested_type_narrowed_is_breaking():
+    a = _with_cfg({"n": {"type": ["string", "integer"]}})
+    b = _with_cfg({"n": {"type": "integer"}})
+    change = next(c for c in diff(a, b).changes if c.kind == "arg_type_narrowed")
+    assert change.severity == BREAKING
+    assert change.subject == "tools/t/cfg/n"
+
+
+def test_nested_type_widened_is_safe():
+    a = _with_cfg({"n": {"type": "integer"}})
+    b = _with_cfg({"n": {"type": ["integer", "string"]}})
+    change = next(c for c in diff(a, b).changes if c.kind == "arg_type_widened")
+    assert change.severity == SAFE
+
+
+def test_nested_optional_arg_added_is_safe():
+    a = _with_cfg({"host": {"type": "string"}})
+    b = _with_cfg({"host": {"type": "string"}, "port": {"type": "integer"}})
+    change = next(c for c in diff(a, b).changes if c.kind == "arg_added_optional")
+    assert change.severity == SAFE
+    assert change.subject == "tools/t/cfg/port"
+
+
+def test_nested_array_item_type_narrowed_is_breaking():
+    a = _with_cfg({"ids": {"type": "array", "items": {"type": ["string", "integer"]}}})
+    b = _with_cfg({"ids": {"type": "array", "items": {"type": "integer"}}})
+    change = next(c for c in diff(a, b).changes if c.kind == "arg_type_narrowed")
+    assert change.severity == BREAKING
+    assert change.subject == "tools/t/cfg/ids[]/item"
+
+
+def test_nested_additional_properties_false_is_breaking():
+    a = _with_cfg({"host": {"type": "string"}})
+    b = snapshot(tools=[tool("t", props={
+        "cfg": {"type": "object", "properties": {"host": {"type": "string"}},
+                "additionalProperties": False}
+    })])
+    change = next(
+        c for c in diff(a, b).changes
+        if c.kind == "nested_additional_properties_changed"
+    )
+    assert change.severity == BREAKING
+    assert change.subject == "tools/t/cfg"
+
+
+def test_deep_nested_change_still_reported():
+    def wrap(inner, n):
+        for _ in range(n):
+            inner = {"type": "object", "properties": {"level": inner}}
+        return inner
+    a = snapshot(tools=[tool("t", props={"cfg": wrap({"type": "string"}, 5)})])
+    b = snapshot(tools=[tool("t", props={"cfg": wrap({"type": "integer"}, 5)})])
+    res = diff(a, b)
+    assert any(c.severity == BREAKING for c in res.changes)
+    assert all("level" in c.subject for c in res.changes)
+
+
+def test_non_dict_property_schema_does_not_crash():
+    # Snapshot normalization maps booleans to {}, so build Tool objects
+    # directly: the diff engine must survive hand-crafted / older lockfiles.
+    from mcplock.snapshot import Tool
+
+    def with_flag(value):
+        t = tool("t")
+        return snapshot(tools=[Tool(
+            name=t.name, title=None, description=t.description,
+            input_schema={"type": "object", "properties": {"flag": value}},
+            output_schema=None, annotations={},
+        )])
+
+    res = diff_snapshots(with_flag(True), with_flag({}))
+    assert any(ch.kind == "arg_schema_shape_changed" for ch in res.changes)

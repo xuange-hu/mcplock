@@ -156,6 +156,34 @@ def test_diff_only_filter(tmp_path, capsys):
     assert "RISKY" in out
 
 
+def test_only_filter_does_not_bypass_fail_on(tmp_path, capsys):
+    """A display filter must never silence the CI gate."""
+    a = write_lock(tmp_path / "a.json", snapshot(tools=[tool("a")]))
+    b = write_lock(tmp_path / "b.json", snapshot(tools=[]))  # tool removed => breaking
+    code = run(["diff", a, b, "--only", "safe", "--fail-on", "breaking", "--no-color"])
+    assert code == cli.EXIT_DRIFT
+    out = capsys.readouterr().out
+    assert "BREAKING" not in out  # view really was filtered
+    assert "--fail-on still checks all severities" in out
+
+
+def test_only_filter_json_exposes_unfiltered_gate_evidence(tmp_path, capsys):
+    a = write_lock(tmp_path / "a.json", snapshot(tools=[tool("a")]))
+    b = write_lock(tmp_path / "b.json", snapshot(tools=[]))
+    code = run(["diff", a, b, "--only", "safe", "--fail-on", "breaking", "--json"])
+    assert code == cli.EXIT_DRIFT
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["counts"]["breaking"] == 0
+    assert payload["unfiltered_counts"]["breaking"] == 1
+    assert payload["unfiltered_max_severity"] == "breaking"
+
+
+def test_only_filter_without_gate_still_exits_zero(tmp_path):
+    a = write_lock(tmp_path / "a.json", snapshot(tools=[tool("a")]))
+    b = write_lock(tmp_path / "b.json", snapshot(tools=[]))
+    assert run(["diff", a, b, "--only", "safe", "--quiet"]) == cli.EXIT_OK
+
+
 def test_diff_json(tmp_path, capsys):
     a = write_lock(tmp_path / "a.json", snapshot(tools=[tool("a", "one")]))
     b = write_lock(tmp_path / "b.json", snapshot(tools=[tool("a", "two")]))

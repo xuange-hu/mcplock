@@ -108,29 +108,37 @@ class DiffResult:
         }
 
 
-# JSON Schema types are disjoint, with exactly one containment relation:
-# every integer is also a number. So "widening" an *input* type is only safe
-# for integer -> number; every other change means previously accepted
-# arguments stop validating (string -> array is BREAKING, not a widening).
-_COMPATIBLE_WIDENINGS = {("integer", "number")}
+def _type_set(value: str | list[str] | None) -> set[str] | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return {value}
+    if isinstance(value, (list, tuple)):
+        return {str(v) for v in value}
+    return {str(value)}
 
 
-def _type_allows(before: str | None, after: str | None) -> bool:
-    """True if arguments valid under ``before`` are still valid under ``after``.
+def _type_allows(before: str | list[str] | None, after: str | list[str] | None) -> bool:
+    """True if every input accepted by ``before`` is still accepted by ``after``.
 
-    Input schemas constrain what the *caller* sends. A change is safe only
-    when the accepted set strictly grows - which in practice means dropping a
-    type constraint, or integer -> number.
+    JSON Schema permits ``"type": ["string", "null"]``, so this is set
+    containment, not string equality. The one non-trivial containment is
+    integer -> number: every integer is also a valid JSON number.
     """
-    if before == after:
+    b, a = _type_set(before), _type_set(after)
+    if b == a:
         return True
-    if after is None:
+    if a is None or not a:
         # Constraint removed: strictly more inputs accepted.
         return True
-    if before is None:
+    if b is None:
         # Constraint added where there was none: strictly fewer.
         return False
-    return (before, after) in _COMPATIBLE_WIDENINGS
+
+    def covers(t: str) -> bool:
+        return t in a or (t == "integer" and "number" in a)
+
+    return all(covers(t) for t in b)
 
 
 def diff_snapshots(baseline: Snapshot, current: Snapshot) -> DiffResult:
@@ -318,7 +326,16 @@ def _diff_tool(res: DiffResult, b: Tool, c: Tool) -> None:
             )
 
 
-def _diff_schema(res: DiffResult, subj: str, b: dict[str, Any], c: dict[str, Any]) -> None:
+_MAX_SCHEMA_DEPTH = 16
+
+
+def _diff_schema(
+    res: DiffResult,
+    subj: str,
+    b: dict[str, Any],
+    c: dict[str, Any],
+    depth: int = 0,
+) -> None:
     bprops: dict[str, Any] = b.get("properties") or {}
     cprops: dict[str, Any] = c.get("properties") or {}
     breq = set(b.get("required") or [])
@@ -357,7 +374,7 @@ def _diff_schema(res: DiffResult, subj: str, b: dict[str, Any], c: dict[str, Any
         )
 
     for p in sorted(set(bprops) & set(cprops)):
-        _diff_property(res, subj, p, bprops[p], cprops[p], p in breq, p in creq)
+        _diff_property(res, subj, p, bprops[p], cprops[p], p in breq, p in creq, depth)
 
 
 def _diff_property(
@@ -368,8 +385,26 @@ def _diff_property(
     c: dict[str, Any],
     b_required: bool,
     c_required: bool,
+    depth: int = 0,
 ) -> None:
     target = f"{subj}/{name}"
+
+    if not isinstance(b, dict) or not isinstance(c, dict):
+        # JSON Schema allows boolean property schemas. Snapshot normalization
+        # turns them into {}, so unequal shapes here are a real (if exotic)
+        # change - report rather than crash on .get().
+        if b != c:
+            res.changes.append(
+                Change(
+                    severity=RISKY,
+                    kind="arg_schema_shape_changed",
+                    subject=target,
+                    detail=f"schema shape changed: {b!r} -> {c!r}",
+                    before=b,
+                    after=c,
+                )
+            )
+        return
 
     if b_required and not c_required:
         res.changes.append(
@@ -451,6 +486,117 @@ def _diff_property(
                 detail=f"default {b.get('default')!r} -> {c.get('default')!r}",
                 before=b.get("default"),
                 after=c.get("default"),
+            )
+        )
+
+    # The snapshot digest already hashes nested schemas (_normalize_schema
+    # recurses). Without this step verify() reports a fingerprint change with
+    # zero findings - the worst possible outcome for a lockfile gate.
+    _diff_nested(res, target, b, c, depth)
+
+
+def _diff_nested(
+    res: DiffResult,
+    target: str,
+    b: dict[str, Any],
+    c: dict[str, Any],
+    depth: int,
+) -> None:
+    """Compare the parts of a schema that live below the first property level.
+
+    Nested objects are a real call contract: making ``cfg.host`` required, or
+    narrowing an array item type, breaks existing callers exactly like a
+    top-level change does. Reuse the top-level classifier with a path-qualified
+    subject so the evidence stays readable.
+    """
+    if depth >= _MAX_SCHEMA_DEPTH:
+        if b != c:
+            res.changes.append(
+                Change(
+                    severity=RISKY,
+                    kind="schema_too_deep",
+                    subject=target,
+                    detail=f"nested schema deeper than {_MAX_SCHEMA_DEPTH} levels; not classified",
+                    before=b,
+                    after=c,
+                )
+            )
+        return
+
+    bprops, cprops = b.get("properties"), c.get("properties")
+    if isinstance(bprops, dict) or isinstance(cprops, dict):
+        if not isinstance(bprops, dict) or not isinstance(cprops, dict):
+            res.changes.append(
+                Change(
+                    severity=RISKY,
+                    kind="arg_schema_shape_changed",
+                    subject=target,
+                    detail="nested properties shape changed",
+                    before=bprops,
+                    after=cprops,
+                )
+            )
+        else:
+            _diff_schema(
+                res,
+                target,
+                {"properties": bprops, "required": b.get("required") or []},
+                {"properties": cprops, "required": c.get("required") or []},
+                depth + 1,
+            )
+
+    bi, ci = b.get("items"), c.get("items")
+    if bi != ci:
+        if isinstance(bi, dict) and isinstance(ci, dict):
+            _diff_property(res, f"{target}[]", "item", bi, ci, False, False, depth + 1)
+        elif bi is None or ci is None:
+            res.changes.append(
+                Change(
+                    severity=RISKY,
+                    kind="arg_schema_shape_changed",
+                    subject=f"{target}[]",
+                    detail="array item schema added or removed",
+                    before=bi,
+                    after=ci,
+                )
+            )
+        else:
+            res.changes.append(
+                Change(
+                    severity=RISKY,
+                    kind="arg_schema_shape_changed",
+                    subject=f"{target}[]",
+                    detail="array item schema changed",
+                    before=bi,
+                    after=ci,
+                )
+            )
+
+    for key in ("anyOf", "oneOf", "allOf", "const"):
+        bv, cv = b.get(key), c.get(key)
+        if bv != cv:
+            res.changes.append(
+                Change(
+                    severity=RISKY,
+                    kind=f"nested_{key}_changed",
+                    subject=target,
+                    detail=f"{key} changed in nested schema",
+                    before=bv,
+                    after=cv,
+                )
+            )
+
+    bp, cp = b.get("additionalProperties"), c.get("additionalProperties")
+    if bp != cp and (isinstance(bp, bool) or isinstance(cp, bool)):
+        narrowing = cp is False and bp is not False
+        res.changes.append(
+            Change(
+                severity=BREAKING if narrowing else SAFE,
+                kind="nested_additional_properties_changed",
+                subject=target,
+                detail=f"additionalProperties {bp!r} -> {cp!r}",
+                before=bp,
+                after=cp,
             )
         )
 

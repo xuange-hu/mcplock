@@ -1,0 +1,23 @@
+fix(diff): report nested schema drift and stop --only from bypassing the gate
+
+Two correctness defects in the capability-lockfile gate:
+
+1. _normalize_schema hashes nested schemas recursively, but _diff_property
+   only compared top-level type/enum/default. Making cfg.host required, or
+   narrowing an array item type, changed the fingerprint yet produced zero
+   findings - verify() reported a drift and still exited 0. Nested objects
+   are now classified with the same severity rules, using path-qualified
+   subjects (tools/t/cfg/host). Coverage: nested properties, items, anyOf /
+   oneOf / allOf / const, additionalProperties, plus a depth ceiling that
+   emits RISKY instead of recursing forever.
+
+2. `diff --only safe --fail-on breaking` filtered out the breaking evidence
+   before at_least() ran, so CI passed. --only is now a display/SARIF/JSON
+   filter only; --fail-on evaluates the unfiltered DiffResult. JSON output
+   gains unfiltered_counts / unfiltered_max_severity when --only is used.
+
+Also fix _type_allows for JSON Schema union types ("type": ["string","null"]),
+which previously raised TypeError: unhashable list. Containment now covers
+integer -> number and union widening/narrowing.
+
+12 regression tests added: 217 passed, ruff clean, badges synced.

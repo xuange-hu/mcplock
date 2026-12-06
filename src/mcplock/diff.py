@@ -476,6 +476,32 @@ def _diff_property(
                     after=cenum,
                 )
             )
+    elif isinstance(cenum, list) and benum is None:
+        # An enum introduced where there was none is a narrowing: callers that
+        # sent any other value now break. Previously only reported when both
+        # sides were lists, so this (and its mirror below) slipped through.
+        res.changes.append(
+            Change(
+                severity=BREAKING,
+                kind="arg_enum_introduced",
+                subject=target,
+                detail=f"an open value became a closed set: {cenum}",
+                before=None,
+                after=cenum,
+            )
+        )
+    elif isinstance(benum, list) and cenum is None:
+        # The enum was dropped: any value is accepted again (widening).
+        res.changes.append(
+            Change(
+                severity=SAFE,
+                kind="arg_constraint_removed",
+                subject=target,
+                detail=f"enum constraint removed: {benum}",
+                before=benum,
+                after=None,
+            )
+        )
 
     if b.get("default") != c.get("default"):
         res.changes.append(

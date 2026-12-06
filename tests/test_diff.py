@@ -413,3 +413,23 @@ def test_non_dict_property_schema_does_not_crash():
 
     res = diff_snapshots(with_flag(True), with_flag({}))
     assert any(ch.kind == "arg_schema_shape_changed" for ch in res.changes)
+
+
+def test_enum_introduced_is_breaking():
+    """An enum appearing where there was none closes an open value set: any
+    other value a caller already sends now fails validation."""
+    res = diff(
+        snapshot(tools=[tool("a", props={"m": {"type": "string"}})]),
+        snapshot(tools=[tool("a", props={"m": {"type": "string", "enum": ["fast"]}})]),
+    )
+    assert "arg_enum_introduced" in kinds(res)
+    assert next(c for c in res.changes if c.kind == "arg_enum_introduced").severity == BREAKING
+
+
+def test_enum_removed_is_safe():
+    res = diff(
+        snapshot(tools=[tool("a", props={"m": {"type": "string", "enum": ["fast"]}})]),
+        snapshot(tools=[tool("a", props={"m": {"type": "string"}})]),
+    )
+    assert "arg_constraint_removed" in kinds(res)
+    assert next(c for c in res.changes if c.kind == "arg_constraint_removed").severity == SAFE

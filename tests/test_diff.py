@@ -433,3 +433,15 @@ def test_enum_removed_is_safe():
     )
     assert "arg_constraint_removed" in kinds(res)
     assert next(c for c in res.changes if c.kind == "arg_constraint_removed").severity == SAFE
+
+
+def test_prompt_arg_missing_required_key_does_not_crash():
+    """A hand-edited lockfile may omit `required`; reading a["required"] used
+    to raise KeyError and abort the diff. It is treated as not-required."""
+    a = snapshot(prompts=[Prompt(name="p", title=None, description="",
+                                 arguments=[{"name": "x", "description": ""}])])
+    b = snapshot(prompts=[Prompt(name="p", title=None, description="",
+                                 arguments=[{"name": "x", "description": "",
+                                             "required": True}])])
+    # missing -> explicit True is a required change, not a crash
+    assert "prompt_arg_required_changed" in kinds(diff(a, b))

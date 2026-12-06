@@ -665,8 +665,10 @@ def _diff_prompts(res: DiffResult, base: Snapshot, cur: Snapshot) -> None:
                     after=c.description,
                 )
             )
-        bargs = {a["name"]: a for a in b.arguments}
-        cargs = {a["name"]: a for a in c.arguments}
+        # A hand-written or older lockfile may omit `required` on an argument;
+        # reading a["required"] below then raised KeyError and aborted verify.
+        bargs = {a["name"]: {**a, "required": bool(a.get("required", False))} for a in b.arguments}
+        cargs = {a["name"]: {**a, "required": bool(a.get("required", False))} for a in c.arguments}
         for an in sorted(set(bargs) - set(cargs)):
             res.changes.append(
                 Change(

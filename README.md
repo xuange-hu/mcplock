@@ -56,8 +56,12 @@ $ echo $?
 
 ## Install
 
+> **Not on PyPI yet.** The commands below install the `v1` tag straight from
+> git; the name on PyPI is reserved but nothing is published there. `pip
+> install mcplock-audit` would 404 today.
+
 ```bash
-pip install mcplock-audit  # or: uvx --from mcplock-audit mcplock --help
+pip install "mcplock-audit @ git+https://github.com/xuange-hu/mcplock@v1"  # or: uvx --from mcplock-audit mcplock --help
 ```
 
 Zero required dependencies for the core. Python 3.10+.
@@ -65,7 +69,7 @@ Zero required dependencies for the core. Python 3.10+.
 Optional MCP server exposure (4 tools for an LLM to call):
 
 ```bash
-pip install "mcplock-audit[mcp]"
+pip install "mcplock-audit[mcp] @ git+https://github.com/xuange-hu/mcplock@v1"
 mcplock-mcp
 ```
 
@@ -210,7 +214,7 @@ Or as a plain step:
 ```yaml
 - name: MCP capability drift
   run: |
-    pip install mcplock-audit
+    pip install "mcplock-audit @ git+https://github.com/xuange-hu/mcplock@v1"
     mcplock verify --lock mcplock.json --fail-on breaking \
       -- npx -y my-mcp-server
 ```

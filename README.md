@@ -1,4 +1,5 @@
 # mcplock
+[![ci](https://github.com/xuange-hu/mcplock/actions/workflows/ci.yml/badge.svg)](https://github.com/xuange-hu/mcplock/actions/workflows/ci.yml)
 
 [中文说明 / Chinese README](README_CN.md)
 

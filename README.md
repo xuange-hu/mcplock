@@ -261,7 +261,7 @@ coding agent to explain a drift report itself:
 ```bash
 pip install -e .[mcp]
 pip install pytest ruff
-pytest              # 204 tests
+pytest              # 220 tests
 ruff check .
 ```
 
